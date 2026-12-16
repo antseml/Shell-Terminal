@@ -1,0 +1,6 @@
+/.tools/
+/shell
+*.o
+*.d
+/tests/unit
+*.exe
