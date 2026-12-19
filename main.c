@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
+#include <sys/wait.h>
 
 static int run_line(char *line, Shell *sh)
 {
@@ -31,6 +32,9 @@ int main(void)
     char *line = NULL;
     size_t size = 0;
     while (!sh.exiting) {
+        while (waitpid(-1, NULL, WNOHANG) > 0) {
+            // Collect completed background commands between prompts.
+        }
         if (isatty(STDIN_FILENO)) {
             fputs("shell$ ", stderr);
             fflush(stderr);
