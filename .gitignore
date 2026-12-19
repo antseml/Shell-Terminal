@@ -1,6 +1,6 @@
-/.tools/
 /shell
 *.o
 *.d
 /tests/unit
+/tests/pty
 *.exe

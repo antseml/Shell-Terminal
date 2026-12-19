@@ -2,7 +2,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
-#include <sys/wait.h>
+#include <errno.h>
 
 static int run_line(char *line, Shell *sh)
 {
@@ -31,18 +31,23 @@ int main(void)
     Shell sh = {0};
     char *line = NULL;
     size_t size = 0;
+    init_jobs();
     while (!sh.exiting) {
-        while (waitpid(-1, NULL, WNOHANG) > 0) {
-            // Collect completed background commands between prompts.
+        if (prompt()) {
+            sh.status = 130;
+            continue;
         }
-        if (isatty(STDIN_FILENO)) {
-            fputs("shell$ ", stderr);
-            fflush(stderr);
-        }
-        if (getline(&line, &size, stdin) < 0)
+        errno = 0;
+        if (getline(&line, &size, stdin) < 0) {
+            if (errno == EINTR) {
+                clearerr(stdin);
+                continue;
+            }
             break;
+        }
         sh.status = run_line(line, &sh);
     }
+    clear_jobs();
     free(line);
     return ferror(stdin) ? 1 : sh.status;
 }

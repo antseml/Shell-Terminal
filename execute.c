@@ -75,6 +75,8 @@ static int redirect(Kind kind, const char *path)
     return result;
 }
 
+static int launch(Node *root, Shell *sh, int background, char **args);
+
 // Standalone builtins run in the shell. A pipeline stage already has a child.
 static int command(Node *n, Shell *sh, int child)
 {
@@ -116,15 +118,7 @@ static int command(Node *n, Shell *sh, int child)
     if (status < 0) {
         if (child)
             run_program(argv);
-        pid_t pid = fork();
-        if (!pid)
-            run_program(argv);
-        if (pid < 0) {
-            perror("fork");
-            status = 1;
-        } else {
-            status = wait_for(pid);
-        }
+        status = launch(n, sh, 0, argv);
     }
 cleanup:
     fflush(NULL);
@@ -143,8 +137,18 @@ cleanup:
     return status;
 }
 
-static int pipeline(Node *root, Shell *sh)
+static int launch(Node *root, Shell *sh, int background, char **args)
 {
+    // Keep children behind a pipe until the whole group owns its terminal.
+    int gate[2];
+    if (pipe(gate) < 0) {
+        perror("pipe");
+        return 1;
+    }
+    Node *first = root;
+    while (first->kind != WORD)
+        first = first->left;
+    const char *name = args ? args[0] : first->first->raw;
     // The parser builds a left-associative tree. Flatten it in execution order.
     size_t count = 1;
     for (Node *n = root; n->kind == PIPE; n = n->left)
@@ -168,6 +172,21 @@ static int pipeline(Node *root, Shell *sh)
         }
         pid_t pid = fork();
         if (!pid) {
+            close(gate[1]);
+            if (!sh->worker)
+                child_setup(started ? pids[0] : 0);
+            char byte;
+            while (read(gate[0], &byte, 1) < 0 && errno == EINTR) {}
+            close(gate[0]);
+            if (background && !started && !isatty(STDIN_FILENO) &&
+                redirect(INPUT, "/dev/null") < 0)
+                _exit(1);
+            if (args)
+                run_program(args);
+            if (stages[started]->kind != WORD) {
+                sh->worker = 1;
+                _exit(execute(stages[started], sh));
+            }
             if (next[0] >= 0)
                 close(next[0]);
             if ((input >= 0 && dup2(input, STDIN_FILENO) < 0) ||
@@ -190,6 +209,16 @@ static int pipeline(Node *root, Shell *sh)
             break;
         }
         pids[started] = pid;
+        if (!sh->worker && setpgid(pid, pids[0]) < 0) {
+            perror("setpgid");
+            kill(pid, SIGKILL);
+            wait_for(pid);
+            if (next[0] >= 0) {
+                close(next[0]);
+                close(next[1]);
+            }
+            break;
+        }
         if (input >= 0)
             close(input);
         if (next[1] >= 0)
@@ -198,6 +227,11 @@ static int pipeline(Node *root, Shell *sh)
     }
     if (input >= 0)
         close(input);
+    free(stages);
+    close(gate[0]);
+    if (started == count && !sh->worker)
+        return track(pids, count, name, background, gate[1]);
+    close(gate[1]);
     if (started != count)
         for (size_t i = 0; i < started; ++i)
             kill(pids[i], SIGKILL);
@@ -206,26 +240,7 @@ static int pipeline(Node *root, Shell *sh)
     for (size_t i = 0; i < started; ++i)
         status = wait_for(pids[i]);
     free(pids);
-    free(stages);
     return started == count ? status : 1;
-}
-
-static int background(Node *group, Shell *sh)
-{
-    fflush(NULL);
-    pid_t pid = fork();
-    if (pid < 0) {
-        perror("fork");
-        return 1;
-    }
-    if (!pid) {
-        if (redirect(INPUT, "/dev/null") < 0)
-            _exit(1);
-        _exit(execute(group, sh));
-    }
-    if (isatty(STDIN_FILENO))
-        fprintf(stderr, "[%ld]\n", (long)pid);
-    return 0;
 }
 
 int execute(Node *n, Shell *sh)
@@ -234,9 +249,9 @@ int execute(Node *n, Shell *sh)
     case WORD:
         return command(n, sh, 0);
     case PIPE:
-        return pipeline(n, sh);
+        return launch(n, sh, 0, NULL);
     case BACKGROUND:
-        return background(n->left, sh);
+        return launch(n->left, sh, 1, NULL);
     case SEMI:
     case AND:
     case OR:

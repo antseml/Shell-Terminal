@@ -50,6 +50,8 @@ static int current_dir(int print)
 
 int builtin(char **argv, Shell *sh)
 {
+    if (!strcmp(argv[0], "jobs") || !strcmp(argv[0], "fg") || !strcmp(argv[0], "bg"))
+        return job_command(argv);
     if (!strcmp(argv[0], "export"))
         return export_vars(argv + 1);
     if (!strcmp(argv[0], "pwd"))

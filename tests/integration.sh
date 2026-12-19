@@ -6,7 +6,7 @@ export TEST_VAR="hello world"
 printf '<%s>\n' "$TEST_VAR" '$TEST_VAR' a\ b ""
 cd /tmp
 pwd
-/bin/sh -c 'echo "$TEST_VAR"'
+/bin/sh -c 'sleep 1; echo "$TEST_VAR"'
 no_such_command_for_test
 echo $?
 echo "unfinished
@@ -74,4 +74,26 @@ if [ "$actual" != "$expected" ]; then
 fi
 test "$(cat "$tmp/marker")" = background
 test -f "$tmp/first"
+mkfifo "$tmp/in"
+actual=$(./shell <<'INPUT'
+cd "$TEST_DIR"
+cat <in | cat &
+jobs
+sh -c 'sleep 1; echo ready >in' &
+fg %1
+echo $?
+sh -c 'kill -STOP $$; read x <in; exit 23'
+jobs
+bg 3
+sh -c 'sleep 1; echo next >in' &
+fg 3
+echo $?
+fg %999 || echo missing
+exit 0
+INPUT
+)
+printf '%s\n' "$actual" | grep -q '^\[1\] Running [0-9]* cat$'
+printf '%s\n' "$actual" | grep -q '^\[3\] Stopped [0-9]* sh$'
+test "$(printf '%s\n' "$actual" | tail -n 2)" = "23
+missing"
 echo "integration: OK"

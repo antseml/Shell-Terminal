@@ -2,6 +2,7 @@
 #define SHELL_H
 
 #include <stddef.h>
+#include <sys/types.h>
 
 typedef enum {
     END, WORD, PIPE, AND, OR, SEMI, BACKGROUND, INPUT, OUTPUT, APPEND
@@ -32,10 +33,18 @@ char *expand(const char *raw, int status);
 typedef struct {
     int status;
     int exiting;
+    int worker;
 } Shell;
 
 int execute(Node *n, Shell *sh);
 
 int builtin(char **argv, Shell *sh);
+
+void init_jobs(void);
+void child_setup(pid_t group);
+void clear_jobs(void);
+int prompt(void);
+int job_command(char **argv);
+int track(pid_t *pids, size_t count, const char *name, int background, int gate);
 
 #endif
